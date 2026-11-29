@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr">
+<html class="loading" lang="fr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -11,6 +11,7 @@
 :root{--bg:#090909;--bg2:#111;--fg:#f3efe6;--mute:#8d887e;--gold:#c9a96a;--line:rgba(243,239,230,.12)}
 *{box-sizing:border-box;margin:0;padding:0}
 html{background:var(--bg)}
+html.loading,html.loading body{overflow:hidden;overscroll-behavior:none}
 body{background:var(--bg);color:var(--fg);font-family:Inter,"Helvetica Neue",Arial,sans-serif;font-weight:300;-webkit-font-smoothing:antialiased;overflow-x:hidden}
 a{color:inherit;text-decoration:none}
 img{display:block}
@@ -414,14 +415,22 @@ const onFile=location.protocol==='file:';
 // -- chargement : en ligne, le fichier entier est téléchargé en mémoire avant d'être affiché ;
 //    ensuite chaque image est lue depuis la mémoire, sans réseau, donc aucune coupure possible.
 function loaderSet(k){$$('#loader .lights i').forEach((l,j)=>l.classList.toggle('on',j<Math.round(k*10)));$('#loader .n').textContent=Math.round(k*100)+'%'}
-function loaderDone(){if(vDone)return;vDone=true;loaderSet(1);$('#loader .lights').classList.add('flash');setTimeout(()=>$('#loader').classList.add('done'),600)}
+//    Tant que la vidéo n'est pas prête, l'écran de chargement reste affiché et la page ne défile pas :
+//    sinon, au premier chargement (rien en cache), on pouvait dépasser l'intro avant que la vidéo soit arrivée
+//    et elle restait figée ; au rechargement elle venait du cache et tout marchait.
+function loaderDone(){if(vDone)return;vDone=true;loaderSet(1);$('#loader .lights').classList.add('flash');
+  setTimeout(()=>{$('#loader').classList.add('done');document.documentElement.classList.remove('loading');snap=true;reqFrame=-1},600)}
+const STALL=8000,MAXWAIT=45000;            // téléchargement figé 8 s : on passe en lecture directe ; 45 s : on ouvre la page quoi qu'il arrive
 async function loadVideo(){
   if(!onFile&&window.fetch&&window.ReadableStream){
-    try{const r=await fetch('intro.mp4');if(!r.ok)throw 0;
+    const ac=window.AbortController?new AbortController():null;let last=performance.now();
+    const wd=setInterval(()=>{if(performance.now()-last>STALL&&ac)ac.abort()},1000);
+    try{const r=await fetch('intro.mp4',ac?{signal:ac.signal}:{});if(!r.ok)throw 0;
       const total=+r.headers.get('content-length')||0,rd=r.body.getReader(),parts=[];let got=0;
-      for(;;){const {done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;if(total)loaderSet(Math.min(.98,got/total))}
+      for(;;){const {done,value}=await rd.read();if(done)break;last=performance.now();parts.push(value);got+=value.length;if(total)loaderSet(Math.min(.98,got/total))}
+      clearInterval(wd);if(total&&got<total)throw 0;      // fichier incomplet : repli
       vid.src=URL.createObjectURL(new Blob(parts,{type:'video/mp4'}));vid.load();return}
-    catch(e){/* repli : lecture directe du fichier */}
+    catch(e){clearInterval(wd)/* repli : lecture directe du fichier */}
   }
   vid.src='intro.mp4';vid.load();
 }
@@ -432,7 +441,7 @@ const onReady=()=>{if(vid.readyState>=1&&vid.duration){if(!vReady){vReady=true;s
 function recover(){if(reloads>=3)return;reloads++;vReady=false;reqFrame=-1;const t=vid.currentTime||0;
   vid.load();vid.addEventListener('loadedmetadata',()=>{try{vid.currentTime=t}catch(e){}},{once:true})}
 vid.addEventListener('error',recover);
-setTimeout(loaderDone,9000);
+setTimeout(loaderDone,MAXWAIT);
 
 // -- jamais de lecture
 const stopPlay=()=>{if(!unlocking&&!vid.paused)vid.pause()};
@@ -497,7 +506,7 @@ $$('.car').forEach(c=>{c.addEventListener('mousemove',e=>{const r=c.getBoundingC
 const smooth={cur:scrollY,target:scrollY,mine:false,on:!matchMedia('(pointer:coarse)').matches&&!matchMedia('(prefers-reduced-motion: reduce)').matches};
 const maxY=()=>document.documentElement.scrollHeight-innerHeight;
 if(smooth.on){
-  addEventListener('wheel',e=>{if(e.ctrlKey)return;e.preventDefault();
+  addEventListener('wheel',e=>{if(e.ctrlKey)return;e.preventDefault();if(!vDone)return;
     const d=e.deltaMode===1?e.deltaY*32:e.deltaMode===2?e.deltaY*innerHeight:e.deltaY;
     smooth.target=clamp(smooth.target+d,0,maxY())},{passive:false});
   addEventListener('scroll',()=>{if(smooth.mine){smooth.mine=false;return}smooth.cur=smooth.target=scrollY});
